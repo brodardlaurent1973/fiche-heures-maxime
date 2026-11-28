@@ -60,6 +60,11 @@ tfoot td{padding:8px 10px;height:48px}
 tfoot .mt{font-size:18px;font-weight:700;text-align:right;white-space:nowrap}
 .sig{color:var(--mute)}
 .hint{color:var(--mute);font-size:13px;margin:12px 0 0}
+button.sw{display:inline-block;margin-left:6px;font-size:12px;font-weight:600;min-height:30px;padding:2px 9px;border-radius:15px;border:1px solid var(--band);color:var(--mute);vertical-align:middle}
+td.actc input{text-align:left;padding:0 10px;font-style:italic}
+td.tot input{text-align:right;font-weight:600;padding:0 4px}
+.typ .wide{grid-column:2/4}
+.typ select{font:inherit;font-size:16px;min-height:40px;border:1px solid var(--band);border-radius:4px;background:transparent;color:var(--pen)}
 @media(max-width:600px){h1{margin-bottom:8px}.fields{gap:6px 14px}button{flex:1 1 auto}}
 @media print{body{background:#fff}.actions,.hint,h1{display:none}.sheetwrap{box-shadow:none;padding:0}.band{padding:0}}
 </style>
@@ -80,13 +85,16 @@ tfoot .mt{font-size:18px;font-weight:700;text-align:right;white-space:nowrap}
       <div class="typ">
         <span>Matin</span><input type="time" id="t0" aria-label="Matin début"><input type="time" id="t1" aria-label="Matin fin">
         <span>Après-midi</span><input type="time" id="t2" aria-label="Après-midi début"><input type="time" id="t3" aria-label="Après-midi fin">
+        <span>Cours le</span><select id="cday" aria-label="Jour de cours"><option value="-1">Aucun</option><option value="0">Lundi</option><option value="1">Mardi</option><option value="2">Mercredi</option><option value="3">Jeudi</option><option value="4">Vendredi</option></select><input type="time" id="ch" aria-label="Heures comptées pour le cours">
+        <span>Texte</span><input type="text" id="clab" class="wide" maxlength="40" aria-label="Texte du jour de cours">
       </div>
     </details>
     <button id="clear" type="button">Vider le mois</button>
     <span id="status" role="status"></span>
   </div>
   <div class="scroll"><table id="t"></table></div>
-  <p class="hint">« Remplir l'horaire type » complète seulement les jours de semaine encore vides ; corrige ensuite les jours différents. Les heures se calculent toutes seules et restent enregistrées sur cet appareil.</p>
+  <datalist id="acts"><option value="Cours"><option value="Cours interentreprises"><option value="Vacances"><option value="Congé"><option value="Férié"><option value="Maladie"><option value="Accident"></datalist>
+  <p class="hint">« Remplir l'horaire type » complète seulement les jours de semaine encore vides ; corrige ensuite les jours différents. Pour un jour de cours, de vacances ou autre, appuie sur « Activité » à côté du jour : tu écris ce que tu veux et le nombre d'heures à compter. Les heures se calculent toutes seules et restent enregistrées sur cet appareil.</p>
 </div>
 </main>
 <script>/** @license
@@ -497,10 +505,12 @@ const $=id=>document.getElementById(id);
 const T=$('t'),stEl=$('status');
 const ls={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const okT=s=>typeof s==='string'&&/^\d{2}:\d{2}$/.test(s)?s:'';
-const clean=o=>{const r={};if(o&&typeof o==='object')for(const k in o){if(/^\d{4}-\d{2}-\d{2}$/.test(k)&&Array.isArray(o[k])){const v=[0,1,2,3].map(j=>okT(o[k][j]));if(v.some(Boolean))r[k]=v}}return r};
+const clean=o=>{const r={};if(o&&typeof o==='object')for(const k in o){if(/^\d{4}-\d{2}-\d{2}$/.test(k)&&Array.isArray(o[k])){const v=[0,1,2,3].map(j=>okT(o[k][j]));v.push(typeof o[k][4]==='string'?o[k][4].slice(0,40):'',okT(o[k][5]));if(v.some(Boolean))r[k]=v}}return r};
+const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const isAct=v=>!!(v&&(v[4]||v[5]));
 const now=new Date();
 const pref=ls.get('fh_pref')||{};
-const st={y:now.getFullYear(),m:now.getMonth(),emp:typeof pref.emp==='string'?pref.emp:'',typ:Array.isArray(pref.typ)?pref.typ.map(okT):['07:00','12:00','13:00','17:00'],data:{}};
+const st={y:now.getFullYear(),m:now.getMonth(),emp:typeof pref.emp==='string'?pref.emp:'',typ:Array.isArray(pref.typ)?pref.typ.map(okT):['07:00','12:00','13:00','17:00'],data:{},cours:(pref.cours&&typeof pref.cours==='object')?{d:Number.isInteger(pref.cours.d)?pref.cours.d:1,lab:typeof pref.cours.lab==='string'?pref.cours.lab.slice(0,40):'Cours',h:okT(pref.cours.h)||'08:00'}:{d:1,lab:'Cours',h:'08:00'}};
 let db=null,uid=null,dl=null,pending=null,busy=false,tmr=null,prefDirty=false;
 const pad=n=>String(n).padStart(2,'0');
 const key=()=>st.y+'-'+pad(st.m+1);
@@ -508,7 +518,7 @@ const iso=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const ddmm=d=>pad(d.getDate())+'.'+pad(d.getMonth()+1);
 const mins=t=>{if(!okT(t))return null;const[h,m]=t.split(':').map(Number);return h*60+m};
 const span=(a,b)=>{a=mins(a);b=mins(b);if(a==null||b==null)return 0;let d=b-a;if(d<0)d+=1440;return d};
-const dayMin=v=>v?span(v[0],v[1])+span(v[2],v[3]):0;
+const dayMin=v=>!v?0:isAct(v)?(mins(v[5])||0):span(v[0],v[1])+span(v[2],v[3]);
 const fmt=m=>m?Math.floor(m/60)+':'+pad(m%60):'';
 const dec=m=>(m/60).toFixed(2).replace('.',',')+' h';
 const status=s=>{stEl.textContent=s};
@@ -521,9 +531,11 @@ function render(){
   ws.forEach((w,wi)=>{
     h+='<tbody>';
     w.forEach((d,i)=>{const k=iso(d),on=inM(d),v=st.data[k]||[];
-      h+=`<tr class="${on?'':'off'}"><td class="lab">${i===0?`<span class="du">Du ${ddmm(w[0])} au ${ddmm(w[6])}</span>`:''}<span class="dn">${JOURS[i]}</span> <span class="dd">${ddmm(d)}</span></td>`+
+      const a=on&&isAct(v);
+      h+=`<tr class="${on?'':'off'}"><td class="lab">${i===0?`<span class="du">Du ${ddmm(w[0])} au ${ddmm(w[6])}</span>`:''}<span class="dn">${JOURS[i]}</span> <span class="dd">${ddmm(d)}</span>${on?`<button type="button" class="sw" data-sw="${k}">${a?'Horaires':'Activité'}</button>`:''}</td>`+
+      (a?`<td colspan="4" class="actc"><input type="text" list="acts" maxlength="40" data-k="${k}" data-j="4" placeholder="Cours, vacances…" aria-label="${JOURS[i]} ${ddmm(d)}, activité" value="${esc(v[4]||'')}"></td><td class="tot"><input type="time" data-k="${k}" data-j="5" aria-label="${JOURS[i]} ${ddmm(d)}, heures comptées" value="${okT(v[5])}"></td></tr>`:
       [0,1,2,3].map(j=>`<td><input type="time" data-k="${k}" data-j="${j}" aria-label="${JOURS[i]} ${ddmm(d)}, ${COLS[j]}" value="${on?okT(v[j]):''}"${on?'':' disabled tabindex="-1"'}></td>`).join('')+
-      `<td class="tot" id="d${k}"></td></tr>`});
+      `<td class="tot" id="d${k}"></td></tr>`)});
     h+=`<tr class="wt"><td class="lab">Total</td><td></td><td></td><td></td><td></td><td class="tot" id="w${wi}"></td></tr></tbody>`;
   });
   h+=`<tfoot><tr><td class="lab sig">Date + signature</td><td colspan="3"></td><td>Total du mois</td><td class="mt" id="mt"></td></tr></tfoot>`;
@@ -538,11 +550,11 @@ function totals(){
 function syncFields(){
   $('month').innerHTML=MOIS.map((n,i)=>`<option value="${i}"${i===st.m?' selected':''}>${n}</option>`).join('');
   $('year').value=st.y;$('emp').value=st.emp;
-  st.typ.forEach((v,j)=>{$('t'+j).value=v});
+  st.typ.forEach((v,j)=>{$('t'+j).value=v});$('cday').value=String(st.cours.d);$('ch').value=st.cours.h;$('clab').value=st.cours.lab;
 }
 function save(){
   const k=key();
-  ls.set('fh_'+k,{days:st.data});ls.set('fh_pref',{emp:st.emp,typ:st.typ});
+  ls.set('fh_'+k,{days:st.data});ls.set('fh_pref',{emp:st.emp,typ:st.typ,cours:st.cours});
   pending={k,body:{emp:st.emp,days:JSON.parse(JSON.stringify(st.data))}};
   clearTimeout(tmr);tmr=setTimeout(push,900);
   status(db?'Enregistrement…':'Enregistré sur cet appareil');
@@ -573,17 +585,27 @@ async function loadMonth(){
 
 T.addEventListener('input',e=>{
   const x=e.target;if(!x.dataset||!x.dataset.k)return;
-  const k=x.dataset.k,v=(st.data[k]||['','','','']).slice();v[+x.dataset.j]=okT(x.value);
+  const k=x.dataset.k,j=+x.dataset.j,v=(st.data[k]||[]).slice();while(v.length<6)v.push('');v[j]=j===4?x.value.slice(0,40):okT(x.value);
   if(v.some(Boolean))st.data[k]=v;else delete st.data[k];
   totals();save();
+});
+T.addEventListener('click',e=>{
+  const b=e.target.closest('button.sw');if(!b)return;
+  const k=b.dataset.sw,v=(st.data[k]||[]).slice();while(v.length<6)v.push('');
+  if(isAct(v)){v[4]='';v[5]=''}else{v[4]=st.cours.lab||'Cours';v[5]=st.cours.h||'08:00'}
+  if(v.some(Boolean))st.data[k]=v;else delete st.data[k];
+  render();save();
 });
 $('month').addEventListener('change',e=>{st.m=+e.target.value;loadMonth()});
 $('year').addEventListener('change',e=>{const y=+e.target.value;if(y>=2000&&y<=2100){st.y=y;loadMonth()}else e.target.value=st.y});
 $('emp').addEventListener('input',e=>{st.emp=e.target.value.slice(0,80);prefDirty=true;save()});
 [0,1,2,3].forEach(j=>$('t'+j).addEventListener('change',e=>{st.typ[j]=okT(e.target.value);prefDirty=true;save()}));
+$('cday').addEventListener('change',e=>{st.cours.d=+e.target.value;save()});
+$('ch').addEventListener('change',e=>{st.cours.h=okT(e.target.value);save()});
+$('clab').addEventListener('input',e=>{st.cours.lab=e.target.value.slice(0,40);save()});
 $('fill').addEventListener('click',()=>{
-  if(!st.typ.some(Boolean)){$('typd').open=true;status("Indique d'abord ton horaire type.");return}
-  let n=0;weeks().flat().forEach((d,i)=>{const k=iso(d);if(inM(d)&&i%7<5&&!st.data[k]){st.data[k]=st.typ.slice();n++}});
+  if(!st.typ.some(Boolean)&&st.cours.d<0){$('typd').open=true;status("Indique d'abord ton horaire type.");return}
+  let n=0;weeks().flat().forEach((d,i)=>{const k=iso(d);if(inM(d)&&i%7<5&&!st.data[k]){st.data[k]=(i%7===st.cours.d)?['','','','',st.cours.lab||'Cours',st.cours.h||'08:00']:st.typ.slice().concat(['','']);n++}});
   render();save();status(n?`${n} jour${n>1?'s':''} rempli${n>1?'s':''} avec l'horaire type`:'Aucun jour de semaine vide à remplir');
 });
 let clearArm=0;
@@ -619,7 +641,8 @@ function makePdf(){
     w.forEach((d,i)=>{const on=inM(d),v=on?st.data[iso(d)]||[]:[],m=on?dayMin(v):0;wt+=m;x=X;
       if(!on){doc.setFillColor(242,242,240);doc.rect(X,y,TW,rh,'F')}
       cell(x,W[0],rh,(i===0?'Du ':'')+JOURS[i]+'  '+ddmm(d));x+=W[0];
-      for(let j=0;j<4;j++){cell(x,W[j+1],rh,v[j]||'',{pen:1,center:1});x+=W[j+1]}
+      if(isAct(v)){const ww=W[1]+W[2]+W[3]+W[4];cell(x,ww,rh,v[4]||'',{pen:1,center:1});x+=ww}
+      else for(let j=0;j<4;j++){cell(x,W[j+1],rh,v[j]||'',{pen:1,center:1});x+=W[j+1]}
       cell(x,W[5],rh,fmt(m),{pen:1,right:1});y+=rh});
     x=X;W.forEach((ww,i)=>{cell(x,ww,rh,i===0?'Total':i===5?fmt(wt):'',{fill:1,bold:1,right:i===5});x+=ww});
     mt+=wt;y+=rh});
